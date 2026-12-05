@@ -12,3 +12,7 @@ services:
       # so clients cannot fake it. The rate limiter counts requests per this IP.
       - key: CLIENT_IP_HEADER
         value: cf-connecting-ip
+      # Secret for the retention advisor's LLM (Google Gemini). sync: false = never stored in this
+      # file; the value is entered in the Render dashboard. Without it the advisor uses its fallback.
+      - key: GEMINI_API_KEY
+        sync: false

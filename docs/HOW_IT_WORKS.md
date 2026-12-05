@@ -91,6 +91,22 @@ A model is only right for data that looks like its training data. **PSI (Populat
 - **Measured, then fixed**: the first version made predictions under load clearly slower (p50 157 vs 84 ms at 10 concurrent). Cause: the `@app.middleware("http")` used for headers adds per-request overhead, plus a second thread hop. Plain ASGI middleware and one combined thread call brought it back to the old numbers within noise.
 - Limit: on free hosting the disk is wiped on redeploy. For durable history, swap SQLite for PostgreSQL in `app/store.py`.
 
+### 7. The retention advisor: RAG + LLM
+
+After a prediction, **Explain & recommend** calls `POST /advisor`:
+
+1. **Why, from the model**: each feature is set to a typical value (training median) one at a time; how much the churn probability moves is that feature's impact. Real numbers, so the LLM explains facts instead of guessing.
+2. **Retrieve (RAG)**: 8 short policy documents (made-up retention playbook) were embedded offline (`build_knowledge.py`, `gemini-embedding-2`). The customer's situation is written as a sentence, embedded, and compared with every policy: **hybrid search** = 70% meaning (cosine similarity of embeddings) + 30% keywords (TF-IDF). Top 3 above a relevance floor.
+3. **Generate**: Gemini (`gemini-3.5-flash-lite`) gets a strict system prompt (only these facts and sources, cite every action), low temperature, and must answer in a fixed **JSON schema**.
+4. **Guardrails**: no summary means invalid; an action citing a source that was not retrieved is dropped. Inputs are numbers and a fixed contract list, so a user cannot inject instructions.
+5. **Reliability**: timeout, **retry with exponential backoff and jitter** on 429/5xx, and a **fallback** template answer if anything fails or no key is set.
+6. **Cache**: identical customers are answered from an **LRU cache with a TTL** (0.1 ms instead of ~2.5 s, no tokens spent).
+7. **Monitor**: `/metrics/llm` shows calls, latency, tokens, cache hit rate, fallbacks and retries.
+
+**How RAG quality is measured**: `evaluation/evaluate_rag.py` runs 12 labelled customers. Retrieval: Hit@3 1.0, Recall@3 0.86, MRR 0.81 (hybrid). Answers: 100% of actions cite a retrieved policy, 100% of answers contain only numbers from the facts or sources. It also found a bug (month-to-month never appeared in the query, hiding the contract-upgrade policy); fixing it was a trade-off (hybrid recall up, keyword-only recall and MRR down), reported as such.
+
+**Two things found by measuring**: per-section chunks split "who qualifies" from "the actions", so retrieval returned eligibility text without the action; one chunk per (short) policy fixed it. And a query listing every field matched a 0-ticket customer to the support-escalation policy; building the query only from features that differ from typical fixed that.
+
 ## Other decisions you may be asked about
 
 - **Why fit the preprocessor on the train split only?** Fitting on all data leaks test-set information (its mean/std) into training, making test scores look better than reality.
@@ -110,7 +126,10 @@ A model is only right for data that looks like its training data. **PSI (Populat
 | What's ROC-AUC? | Chance the model ranks a random churner above a random non-churner. 0.5 = guessing, 1.0 = perfect. |
 | What happens with bad input? | 422 with a consistent JSON body listing each problem; the model is never called. |
 | What if the model crashes mid-request? | 500 with a generic JSON message; details go to server logs, not the client. |
-| How do you know it works? | 26 pytest tests, including 20 concurrent requests, drift going from `insufficient_data` to `significant`, SQL aggregates, 401 without the key, and 429 after the limit. |
+| How do you measure RAG quality? | A fixed set of 12 labelled customers: retrieval Hit@3, Recall@3, Precision@3 and MRR; answers checked for citation validity, grounding (every number must appear in facts or sources) and action relevance. Hybrid: Hit@3 1.0, Recall@3 0.86; answers 100% cited and grounded. Limits: 12 cases, labels by one person, after-fix numbers measured on the same cases. |
+| How do you know it works? | 45 pytest tests (15 for the advisor, with a fake LLM so no network is needed), including 20 concurrent requests, drift going from `insufficient_data` to `significant`, SQL aggregates, 401 without the key, and 429 after the limit. |
+| How does the LLM part work? | RAG: retrieve the relevant policies with hybrid search (embeddings + keywords), then the LLM writes the explanation and actions in a fixed JSON schema, citing only retrieved sources. Guardrails drop uncited actions; timeout, retry with backoff and a template fallback keep it reliable; an LRU+TTL cache makes repeats free. |
+| Why RAG instead of fine-tuning? | The knowledge is policy that changes; editing a document and re-running `build_knowledge.py` updates answers, and every action cites its source. Fine-tuning would freeze today's policy into the model and could not cite it. |
 | What would you add for real production? | PostgreSQL instead of SQLite (durable, several instances), per-user auth (OAuth/JWT) instead of one shared key, rate-limit counts in Redis, monitoring with alerts, real data, model versioning/rollback, CI. |
 | How is it secured? | Per-IP rate limit, optional API key (constant-time compare), Pydantic validation, parameterised SQL, CSP and `nosniff` headers, no internals in errors, non-root container, secrets only in environment variables. |
 | Why SQLite? | Zero setup, part of Python, plenty for one process. The store is one small class, so moving to PostgreSQL changes one file. |

@@ -20,8 +20,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.drift import compute_drift
 from app.pipeline import InferencePipeline
-from app.schemas import ChurnRequest, ChurnResponse
-from app.security import RateLimiter, page_csp, rate_limit, require_api_key
+from app.advisor import Advisor, KnowledgeIndex
+from app.llm import GeminiClient
+from app.schemas import AdvisorResponse, ChurnRequest, ChurnResponse
+from app.security import RateLimiter, advisor_rate_limit, page_csp, rate_limit, require_api_key
 from app.store import PredictionStore
 
 logger = logging.getLogger("churn-api")
@@ -39,6 +41,7 @@ RESULT_FILES = {
     "benchmark_render_high_load": "benchmarks/results/render-free-high-load.json",
     "threshold_calibration": "evaluation/results/threshold_calibration.json",
     "real_world": "evaluation/results/real_world.json",
+    "rag_eval": "evaluation/results/rag_eval.json",
 }
 
 
@@ -58,8 +61,15 @@ async def lifespan(app: FastAPI):
     app.state.client_ip_header = os.environ.get("CLIENT_IP_HEADER", "").strip().lower() or None
     # Who may show the page in a frame (CSP frame-ancestors): nobody by default.
     app.state.csp = page_csp(os.environ.get("FRAME_ANCESTORS", "'none'"))
+    # Retention advisor (RAG + LLM). Without GEMINI_API_KEY it still answers, from the template fallback.
+    key = os.environ.get("GEMINI_API_KEY") or None
+    client = GeminiClient(key, model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")) if key else None
+    app.state.advisor = Advisor(pipeline, KnowledgeIndex.load(ROOT / "artifacts" / "knowledge_index.json"), client)
+    app.state.advisor_limiter = RateLimiter(int(os.environ.get("ADVISOR_RATE_LIMIT_PER_MINUTE", "10")))
     yield
     app.state.store.close()
+    if client:
+        client.close()
 
 
 app = FastAPI(title="Churn Inference API", version="1.0.0", lifespan=lifespan)
@@ -261,3 +271,17 @@ async def metrics_drift(request: Request):
 async def metrics_summary(request: Request):
     """SQL aggregates over every stored prediction: totals, churn rate, by risk level and by contract."""
     return await run_in_threadpool(request.app.state.store.summary)
+
+
+@app.post("/advisor", response_model=AdvisorResponse, dependencies=[Depends(advisor_rate_limit), Depends(require_api_key)])
+async def advisor(req: ChurnRequest, request: Request):
+    """Explain a prediction and recommend retention actions: what-if drivers + RAG over the playbook + LLM.
+    Falls back to a template answer (meta.mode = "fallback") if the LLM is missing, failing or returns bad output."""
+    # Model inference, embedding and LLM calls all block: run them in a worker thread.
+    return await run_in_threadpool(request.app.state.advisor.advise, req)
+
+
+@app.get("/metrics/llm")
+async def metrics_llm(request: Request):
+    """Advisor monitoring: LLM calls, latency, tokens, cache hits, fallbacks, retries."""
+    return request.app.state.advisor.metrics()

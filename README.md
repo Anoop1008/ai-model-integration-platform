@@ -46,6 +46,9 @@ A TensorFlow churn classifier served by a modular FastAPI inference pipeline.
 | `app/drift.py` | PSI drift indicator |
 | `app/store.py` | SQLite prediction log: insert, recent, drift window, SQL aggregates |
 | `app/security.py` | API-key check, per-client rate limiter, Content-Security-Policy |
+| `app/advisor.py` | Retention advisor: what-if drivers, hybrid retrieval, LLM call, output guardrails, fallback, LRU+TTL cache |
+| `app/llm.py` | Gemini REST client: JSON-mode generation, embeddings, timeout, retry with backoff and jitter |
+| `app/knowledge/*.md`, `build_knowledge.py` | Example retention playbook (8 made-up policies) and the offline script that embeds it into `artifacts/knowledge_index.json` |
 | `app/main.py` | FastAPI app, lifespan, endpoints, error handlers |
 | `app/static/index.html`, `app.js` | Web pages (plain HTML/CSS/JS, served at `/`); the script is a separate file so the CSP can forbid inline scripts |
 | `tests/` | pytest suite |
@@ -121,6 +124,8 @@ curl -X POST http://localhost:8000/predict/churn -H "Content-Type: application/j
 curl http://localhost:8000/metrics/recent
 curl http://localhost:8000/metrics/drift
 curl http://localhost:8000/metrics/summary      # SQL aggregates over every stored prediction
+curl -X POST http://localhost:8000/advisor -H "Content-Type: application/json" -d '{...same body as /predict/churn...}'
+curl http://localhost:8000/metrics/llm          # advisor monitoring: LLM calls, latency, tokens, cache hits, fallbacks
 curl http://localhost:8000/metrics/evaluation   # recorded benchmark + evaluation results behind the web pages
 ```
 
@@ -160,6 +165,9 @@ Settings (environment variables):
 | `DB_PATH` | SQLite file for the prediction log | `data/predictions.db` |
 | `FRAME_ANCESTORS` | Who may show the page in a frame (CSP) | `'none'` |
 | `PORT` | Port uvicorn listens on | `8000` |
+| `GEMINI_API_KEY` | Google Gemini key for the retention advisor (secret; set in the Render dashboard). Unset = template fallback | unset |
+| `GEMINI_MODEL` | Text model for the advisor | `gemini-3.5-flash-lite` |
+| `ADVISOR_RATE_LIMIT_PER_MINUTE` | Advisor calls per client IP per minute (each spends LLM quota); `0` = off | `10` |
 
 Limits: the rate-limit counts are per process (fine for one worker; use Redis for several); there are no user accounts, only one shared key.
 
@@ -175,13 +183,43 @@ The insert runs in the same worker thread as inference, with WAL mode and `synch
 
 Locally the log survives restarts. On Render's free plan the disk is wiped on every restart or redeploy; durable history would need a managed database (PostgreSQL), which is a change to `app/store.py` only.
 
+## Retention advisor (RAG + LLM)
+
+`POST /advisor` (same body as `/predict/churn`) explains a prediction and recommends retention actions. On the page: **Predict**, then **Explain & recommend**.
+
+1. **Predict on the server** with the TensorFlow pipeline (a score sent by a client is never trusted).
+2. **What-if drivers** (`Advisor.drivers`): set one feature at a time to the training median (contract: month-to-month, the most common) and re-run the model; the change in churn probability is that feature's impact in points. The "why" comes from the model, not from the LLM. Limit: one feature at a time, so it ignores that tenure and total charges move together.
+3. **Retrieval (RAG)**: 8 short policy documents (`app/knowledge/`, clearly marked as made-up), one chunk per document, embedded offline by `build_knowledge.py` with `gemini-embedding-2` (768 dimensions, unit length). Per request: a query is written from the drivers that differ from a typical customer, embedded, and scored by **hybrid search** = 0.7 × cosine similarity + 0.3 × TF-IDF keyword similarity (scikit-learn). Top 3 above a relevance floor (0.50 hybrid / 0.08 keyword, set from measured scores). If embedding fails, it degrades to keyword search.
+4. **Generation**: `gemini-3.5-flash-lite`, minimal thinking, temperature 0.2, a system prompt that allows only the given facts and sources, and Gemini's **JSON mode** with a response schema (`summary`, `key_drivers`, `actions[{action, source_id}]`, `caveat`).
+5. **Output guardrails**: summary must exist and be under 900 characters; each action must cite a retrieved source id, otherwise it is dropped and counted (`guardrail_drops`); lengths capped. Input is only the validated numeric/enum fields, so users have no free-text channel for prompt injection; the sources are our own documents.
+6. **Reliability**: 12 s timeout, up to 2 retries with exponential backoff and jitter on 429/5xx/timeouts (honouring `Retry-After`), a cut-off answer (`finishReason` not `STOP`) is rejected. Any failure (or no key) returns a **template fallback** built from the same numbers and sources, marked `meta.mode = "fallback"`, so the page never breaks.
+7. **Cache**: in-memory LRU (256 entries) with a 1-hour TTL, keyed by the inputs + prompt version + model + index version. Only LLM answers are cached, so an outage is not remembered.
+8. **Monitoring**: `/metrics/llm` (shown on the Performance page): requests, cache hit rate, LLM calls, p50/p95 LLM latency, tokens in/out, fallbacks, retries, guardrail drops, last error.
+
+Measured locally with the real API: a new customer takes about 2.0 to 2.9 s (embedding + generation; LLM p50 about 1.8 s), a repeated one 0.1 ms from the cache; about 560 to 610 input and 190 to 320 output tokens per answer. In Docker with `-m 512m` the app's own memory went from about 278 to 291 MB. The risky example (5 months, 95.50, 4 tickets) retrieves new-customer onboarding, support escalation and price sensitivity; the loyal one gets light-touch actions only and no discount.
+
+**RAG evaluation** (`python evaluation/evaluate_rag.py`, results in `evaluation/results/rag_eval.json`, shown on the Model quality page). A fixed test set of 12 customers (`evaluation/rag_cases.json`), each labelled with the policies that should be retrieved, labels written before the first run. Retrieval is scored as served to users (query + search + relevance floor); answers with the real LLM.
+
+| Retrieval, top 3 | Hybrid (live mode) | Keyword only (offline fallback) |
+|---|---|---|
+| Hit@3 (at least one relevant policy) | 1.000 | 1.000 |
+| Recall@3 (share of relevant policies served) | 0.861 | 0.708 |
+| Precision@3 (share of served that are relevant) | 0.500 | 0.389 |
+| MRR (1 / rank of first relevant) | 0.806 | 0.653 |
+
+Answers (12 real LLM calls): 12 LLM answers, 0 fallbacks; citation validity 100% (every action cites a served policy); 100% of answers fully grounded (every number appears in the facts or sources); 71.4% of actions come from policies labelled relevant; 1.68 s and 617 / 266 tokens per answer on average.
+
+The evaluation found a bug. First run: hybrid Hit@3 0.917, Recall@3 0.806; the "month-to-month, mid tenure" customer got no relevant policy, because month-to-month is the typical contract, so it was never a driver and never appeared in the query, which hid the contract-upgrade policy. Fix: always state the contract in the query. It is a trade-off, not a pure win: hybrid Hit@3 0.917 to 1.0 and Recall@3 0.806 to 0.861, but hybrid MRR 0.833 to 0.806, keyword-only Recall@3 0.778 to 0.708 and action relevance 0.80 to 0.71 (contract-upgrade is now retrieved more often). Kept because the live mode (hybrid) improved and the zero-hit failure is gone. Caveats: the after-fix numbers come from the same 12 cases that revealed the bug, so they are optimistic, and the labels are arguably incomplete (the contract-upgrade policy covers month-to-month customers predicted to churn, which some labels omit; not relabelled, to avoid moving the goalposts). Next step: a larger, independently labelled test set. A pytest guards keyword retrieval at its measured level (Hit@3 1.0, Recall@3 at least 0.70).
+
+Why RAG and not fine-tuning: the guidance is company policy that changes (offers, limits); with RAG an edited document plus `python build_knowledge.py` updates the answers, and every action is traceable to a source. Fine-tuning would bake today's policy into the model and could not cite it.
+
 ## Tests
 
 ```bash
 pytest -v
 ```
 
-26 tests: SQLite storage and `/metrics/summary` aggregates, API key (401 without/with wrong key, 200 with it, public endpoints stay public), rate limit (429 + `Retry-After`, per-client window), Content-Security-Policy and `nosniff`, 404 error shape, each of the 6 page routes served, `/metrics/evaluation` (all result files present, cut-off matches the API), web page served, health, valid prediction, 422 for negative tenure / bad contract type / missing field, preprocessing determinism, `/metrics/recent`, drift `insufficient_data` then a real status, PSI math, 20 concurrent requests, and the 500 error shape.
+45 tests. RAG retrieval regression on the fixed test set (offline, keyword mode). Advisor (`tests/test_advisor.py`, no network: a fake client and `httpx.MockTransport`): drivers point the right way, keyword retrieval finds the right policies, LLM answers are used and cited, made-up citations are dropped, invalid output and LLM errors fall back, no key falls back, embedding failure degrades to keyword search, cache hits skip the LLM and fallbacks are not cached, LRU eviction, `/advisor` and `/metrics/llm` endpoints, the advisor's own rate limit, and the Gemini client's retries (503 retried, 400 not, timeouts give up after 2 retries, cut-off output rejected). Platform: SQLite storage and `/metrics/summary` aggregates, API key (401 without/with wrong key, 200 with it, public endpoints stay public), rate limit (429 + `Retry-After`, per-client window), Content-Security-Policy and `nosniff`, 404 error shape, each of the 6 page routes served, `/metrics/evaluation` (all result files present, cut-off matches the API), web page served, health, valid prediction, 422 for negative tenure / bad contract type / missing field, preprocessing determinism, `/metrics/recent`, drift `insufficient_data` then a real status, PSI math, 20 concurrent requests, and the 500 error shape.
 
 ## Latency before / after
 

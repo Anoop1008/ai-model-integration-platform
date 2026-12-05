@@ -51,7 +51,7 @@ def test_metrics_evaluation(client):
     assert body["training"]["test_roc_auc"] == 0.8554
     # Every result file the pages chart must be present (and copied into the Docker image).
     for name in ("benchmark_baseline", "benchmark_optimized", "benchmark_render", "benchmark_render_high_load",
-                 "threshold_calibration", "real_world"):
+                 "threshold_calibration", "real_world", "rag_eval"):
         assert body[name] is not None, name
     assert [r["concurrency"] for r in body["benchmark_optimized"]["results"]] == [1, 10, 25]
     # The cut-off the page explains must be the one the API actually uses.

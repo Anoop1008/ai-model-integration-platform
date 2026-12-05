@@ -1,0 +1,624 @@
+{
+  "test_set": "evaluation/rag_cases.json",
+  "cases": 12,
+  "model": "gemini-3.5-flash-lite",
+  "embedding_model": "gemini-embedding-2",
+  "retrieval": {
+    "hybrid": {
+      "hit_at_3": 1.0,
+      "recall_at_3": 0.861,
+      "precision_at_3": 0.5,
+      "mrr": 0.806
+    },
+    "keyword_only": {
+      "hit_at_3": 1.0,
+      "recall_at_3": 0.708,
+      "precision_at_3": 0.389,
+      "mrr": 0.653
+    }
+  },
+  "answers": {
+    "cases": 12,
+    "llm_answers": 12,
+    "fallbacks": 0,
+    "citation_validity": 1.0,
+    "action_relevance": 0.714,
+    "answers_fully_grounded": 1.0,
+    "avg_latency_ms": 1675.9,
+    "avg_tokens_in": 617,
+    "avg_tokens_out": 266
+  },
+  "per_case": {
+    "retrieval_hybrid": [
+      {
+        "name": "new, pricey, many tickets",
+        "mode": "hybrid",
+        "served": [
+          "new-customer-onboarding",
+          "support-escalation",
+          "contract-upgrade"
+        ],
+        "expected": [
+          "new-customer-onboarding",
+          "support-escalation",
+          "price-sensitivity"
+        ],
+        "hit": true,
+        "recall": 0.6666666666666666,
+        "precision": 0.6666666666666666,
+        "rr": 1.0
+      },
+      {
+        "name": "loyal two-year",
+        "mode": "hybrid",
+        "served": [
+          "low-risk-customers",
+          "contract-upgrade",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "low-risk-customers",
+          "high-value-customers"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "many tickets, one-year",
+        "mode": "hybrid",
+        "served": [
+          "support-escalation",
+          "low-risk-customers",
+          "contract-upgrade"
+        ],
+        "expected": [
+          "support-escalation"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "pricey, long-standing",
+        "mode": "hybrid",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "high-value-customers"
+        ],
+        "expected": [
+          "price-sensitivity",
+          "high-value-customers"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 0.3333333333333333
+      },
+      {
+        "name": "brand new, cheap",
+        "mode": "hybrid",
+        "served": [
+          "low-risk-customers",
+          "contract-upgrade",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 0.3333333333333333
+      },
+      {
+        "name": "month-to-month, mid tenure",
+        "mode": "hybrid",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "price-sensitivity"
+        ],
+        "expected": [
+          "contract-upgrade"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "very long, high spend, two-year",
+        "mode": "hybrid",
+        "served": [
+          "low-risk-customers",
+          "high-value-customers",
+          "contract-upgrade"
+        ],
+        "expected": [
+          "high-value-customers",
+          "low-risk-customers"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.6666666666666666,
+        "rr": 1.0
+      },
+      {
+        "name": "new with many tickets",
+        "mode": "hybrid",
+        "served": [
+          "new-customer-onboarding",
+          "support-escalation",
+          "low-risk-customers"
+        ],
+        "expected": [
+          "support-escalation",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.6666666666666666,
+        "rr": 1.0
+      },
+      {
+        "name": "short tenure, very pricey",
+        "mode": "hybrid",
+        "served": [
+          "contract-upgrade",
+          "new-customer-onboarding",
+          "price-sensitivity"
+        ],
+        "expected": [
+          "price-sensitivity",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.6666666666666666,
+        "rr": 0.5
+      },
+      {
+        "name": "settled one-year, quiet",
+        "mode": "hybrid",
+        "served": [
+          "low-risk-customers",
+          "contract-upgrade",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "low-risk-customers"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "month-to-month, some tickets",
+        "mode": "hybrid",
+        "served": [
+          "new-customer-onboarding",
+          "contract-upgrade",
+          "support-escalation"
+        ],
+        "expected": [
+          "contract-upgrade",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.6666666666666666,
+        "rr": 1.0
+      },
+      {
+        "name": "high value with tickets and price",
+        "mode": "hybrid",
+        "served": [
+          "contract-upgrade",
+          "support-escalation",
+          "high-value-customers"
+        ],
+        "expected": [
+          "support-escalation",
+          "high-value-customers",
+          "price-sensitivity"
+        ],
+        "hit": true,
+        "recall": 0.6666666666666666,
+        "precision": 0.6666666666666666,
+        "rr": 0.5
+      }
+    ],
+    "retrieval_keyword": [
+      {
+        "name": "new, pricey, many tickets",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "support-escalation",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "new-customer-onboarding",
+          "support-escalation",
+          "price-sensitivity"
+        ],
+        "hit": true,
+        "recall": 0.6666666666666666,
+        "precision": 0.6666666666666666,
+        "rr": 0.5
+      },
+      {
+        "name": "loyal two-year",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "low-risk-customers",
+          "high-value-customers"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 0.5
+      },
+      {
+        "name": "many tickets, one-year",
+        "mode": "keyword",
+        "served": [
+          "support-escalation",
+          "contract-upgrade",
+          "low-risk-customers"
+        ],
+        "expected": [
+          "support-escalation"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "pricey, long-standing",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "high-value-customers",
+          "low-risk-customers"
+        ],
+        "expected": [
+          "price-sensitivity",
+          "high-value-customers"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 0.5
+      },
+      {
+        "name": "brand new, cheap",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 0.3333333333333333
+      },
+      {
+        "name": "month-to-month, mid tenure",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "offer-limits"
+        ],
+        "expected": [
+          "contract-upgrade"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "very long, high spend, two-year",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "high-value-customers"
+        ],
+        "expected": [
+          "high-value-customers",
+          "low-risk-customers"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.6666666666666666,
+        "rr": 0.5
+      },
+      {
+        "name": "new with many tickets",
+        "mode": "keyword",
+        "served": [
+          "support-escalation",
+          "contract-upgrade",
+          "low-risk-customers"
+        ],
+        "expected": [
+          "support-escalation",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "short tenure, very pricey",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "new-customer-onboarding",
+          "offer-limits"
+        ],
+        "expected": [
+          "price-sensitivity",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 0.5
+      },
+      {
+        "name": "settled one-year, quiet",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "low-risk-customers",
+          "support-escalation"
+        ],
+        "expected": [
+          "low-risk-customers"
+        ],
+        "hit": true,
+        "recall": 1.0,
+        "precision": 0.3333333333333333,
+        "rr": 0.5
+      },
+      {
+        "name": "month-to-month, some tickets",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "support-escalation",
+          "low-risk-customers"
+        ],
+        "expected": [
+          "contract-upgrade",
+          "new-customer-onboarding"
+        ],
+        "hit": true,
+        "recall": 0.5,
+        "precision": 0.3333333333333333,
+        "rr": 1.0
+      },
+      {
+        "name": "high value with tickets and price",
+        "mode": "keyword",
+        "served": [
+          "contract-upgrade",
+          "support-escalation",
+          "new-customer-onboarding"
+        ],
+        "expected": [
+          "support-escalation",
+          "high-value-customers",
+          "price-sensitivity"
+        ],
+        "hit": true,
+        "recall": 0.3333333333333333,
+        "precision": 0.3333333333333333,
+        "rr": 0.5
+      }
+    ],
+    "answers": [
+      {
+        "name": "new, pricey, many tickets",
+        "mode": "llm",
+        "reason": null,
+        "actions": 3,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 2,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 662,
+          "output": 301
+        },
+        "latency_ms": 1489.9,
+        "summary": "The model predicts a high risk of churn for this customer. This prediction is driven mainly by their short tenure, high monthly charges, and frequent support tickets."
+      },
+      {
+        "name": "loyal two-year",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 2,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 562,
+          "output": 197
+        },
+        "latency_ms": 1341.8,
+        "summary": "The model predicts this customer will stay, with a low churn probability of 0.8 percent. This prediction is supported by their two-year contract and their long tenure of 60 months."
+      },
+      {
+        "name": "many tickets, one-year",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 1,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 659,
+          "output": 260
+        },
+        "latency_ms": 1592.7,
+        "summary": "The model predicts the customer is likely to stay with a churn probability of 41.0%, which is below the 71% cut-off. This medium risk status is driven heavily by having six support tickets, offset by a one-year contract."
+      },
+      {
+        "name": "pricey, long-standing",
+        "mode": "llm",
+        "reason": null,
+        "actions": 3,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 1,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 604,
+          "output": 291
+        },
+        "latency_ms": 1523.9,
+        "summary": "The model predicts this customer will likely stay, with a churn probability of 39.2% which is below the 71% cut-off. High monthly charges drive the churn risk up, while long tenure and high total charges help keep them."
+      },
+      {
+        "name": "brand new, cheap",
+        "mode": "llm",
+        "reason": null,
+        "actions": 3,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 3,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 601,
+          "output": 304
+        },
+        "latency_ms": 1998.6,
+        "summary": "The model predicts the customer is likely to stay with a churn probability of 65.6 percent, which falls below the 71 percent cut-off for medium risk. This prediction is mainly driven by the short tenure of 2 months, which increases the churn risk."
+      },
+      {
+        "name": "month-to-month, mid tenure",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 0,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 567,
+          "output": 242
+        },
+        "latency_ms": 3069.1,
+        "summary": "The model predicts the customer is likely to stay with a churn probability of 63.3%, which is below the 71% cut-off and represents medium risk. This prediction is influenced by their 20-month tenure and monthly charges of 70.00."
+      },
+      {
+        "name": "very long, high spend, two-year",
+        "mode": "llm",
+        "reason": null,
+        "actions": 3,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 3,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 593,
+          "output": 261
+        },
+        "latency_ms": 1465.5,
+        "summary": "The model predicts the customer is low risk with a churn probability of 0.7 percent. This prediction is supported by their two-year contract, long tenure of 70 months, and high total charges."
+      },
+      {
+        "name": "new with many tickets",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 2,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 580,
+          "output": 263
+        },
+        "latency_ms": 1417.7,
+        "summary": "The model predicts this customer is at high risk to churn, with an 85.4 percent probability. This prediction is driven heavily by having many support tickets and a short tenure."
+      },
+      {
+        "name": "short tenure, very pricey",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 1,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 606,
+          "output": 254
+        },
+        "latency_ms": 1579.1,
+        "summary": "The model predicts a high risk of churn for this customer. This prediction is mainly driven by high monthly charges compared to the typical amount and a tenure shorter than the average."
+      },
+      {
+        "name": "settled one-year, quiet",
+        "mode": "llm",
+        "reason": null,
+        "actions": 2,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 2,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 615,
+          "output": 221
+        },
+        "latency_ms": 1355.5,
+        "summary": "The model predicts the customer will stay with a low churn probability of 4.9 percent. This prediction is supported by their one-year contract, zero support tickets, forty-month tenure, and moderate monthly charges."
+      },
+      {
+        "name": "month-to-month, some tickets",
+        "mode": "llm",
+        "reason": null,
+        "actions": 1,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 1,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 661,
+          "output": 229
+        },
+        "latency_ms": 1401.1,
+        "summary": "The model predicts the customer is at high risk to churn with a probability of 77.7%. This prediction is driven mainly by their short tenure and high monthly charges."
+      },
+      {
+        "name": "high value with tickets and price",
+        "mode": "llm",
+        "reason": null,
+        "actions": 3,
+        "dropped_by_guardrail": 0,
+        "relevant_actions": 2,
+        "unsupported_numbers": [],
+        "tokens": {
+          "input": 699,
+          "output": 367
+        },
+        "latency_ms": 1875.7,
+        "summary": "The model predicts the customer is a Medium risk of churning with a probability of 49.6%, which is below our 71% cut-off. High monthly charges and support tickets increase this risk, while long tenure lowers it."
+      }
+    ]
+  },
+  "timestamp_utc": "2026-12-05T23:14:56Z"
+}

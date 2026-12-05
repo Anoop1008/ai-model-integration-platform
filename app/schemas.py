@@ -37,3 +37,61 @@ class ChurnResponse(BaseModel):
     risk_level: Literal["Low", "Medium", "High"]
     inference_latency_ms: float
     model_version: str
+
+
+# ---- Retention advisor (/advisor) --------------------------------------------------------------
+
+
+class AdvisorPrediction(BaseModel):
+    prediction: Literal["Churn", "Retain"]
+    churn_probability: float
+    risk_level: Literal["Low", "Medium", "High"]
+    threshold: float
+
+
+class Driver(BaseModel):
+    feature: str
+    label: str
+    value: str
+    typical: str
+    impact_points: float = Field(description="Change in churn probability (percentage points) if only this feature were typical")
+
+
+class Source(BaseModel):
+    id: str
+    doc: str
+    title: str
+    text: str
+    score: float
+
+
+class Action(BaseModel):
+    action: str
+    source_id: str
+    source_title: str
+
+
+class Advice(BaseModel):
+    summary: str
+    key_drivers: list[str]
+    actions: list[Action]
+    caveat: str
+
+
+class AdvisorMeta(BaseModel):
+    mode: Literal["llm", "fallback"]
+    reason: str | None = Field(description="Why the fallback was used: not_configured, llm_error or invalid_output")
+    model: str | None
+    cached: bool
+    retrieval: Literal["hybrid", "keyword"]
+    prompt_version: str
+    tokens: dict | None
+    latency_ms: float
+
+
+class AdvisorResponse(BaseModel):
+    prediction: AdvisorPrediction
+    drivers: list[Driver]
+    sources: list[Source]
+    advice: Advice
+    meta: AdvisorMeta

@@ -1,0 +1,17 @@
+{
+  "note": "Fixed RAG test set. 'expected' = playbook policies that should be retrieved, labelled from each policy's own trigger text BEFORE running the evaluation.",
+  "cases": [
+    {"name": "new, pricey, many tickets", "customer": {"tenure_months": 5, "monthly_charges": 95.5, "total_charges": 477.5, "support_tickets": 4, "contract_type": "month-to-month"}, "expected": ["new-customer-onboarding", "support-escalation", "price-sensitivity"]},
+    {"name": "loyal two-year", "customer": {"tenure_months": 60, "monthly_charges": 45.0, "total_charges": 2700.0, "support_tickets": 0, "contract_type": "two-year"}, "expected": ["low-risk-customers", "high-value-customers"]},
+    {"name": "many tickets, one-year", "customer": {"tenure_months": 30, "monthly_charges": 60.0, "total_charges": 1800.0, "support_tickets": 6, "contract_type": "one-year"}, "expected": ["support-escalation"]},
+    {"name": "pricey, long-standing", "customer": {"tenure_months": 50, "monthly_charges": 115.0, "total_charges": 5750.0, "support_tickets": 1, "contract_type": "month-to-month"}, "expected": ["price-sensitivity", "high-value-customers"]},
+    {"name": "brand new, cheap", "customer": {"tenure_months": 2, "monthly_charges": 55.0, "total_charges": 110.0, "support_tickets": 1, "contract_type": "month-to-month"}, "expected": ["new-customer-onboarding"]},
+    {"name": "month-to-month, mid tenure", "customer": {"tenure_months": 20, "monthly_charges": 70.0, "total_charges": 1400.0, "support_tickets": 1, "contract_type": "month-to-month"}, "expected": ["contract-upgrade"]},
+    {"name": "very long, high spend, two-year", "customer": {"tenure_months": 70, "monthly_charges": 100.0, "total_charges": 7000.0, "support_tickets": 0, "contract_type": "two-year"}, "expected": ["high-value-customers", "low-risk-customers"]},
+    {"name": "new with many tickets", "customer": {"tenure_months": 3, "monthly_charges": 60.0, "total_charges": 180.0, "support_tickets": 8, "contract_type": "month-to-month"}, "expected": ["support-escalation", "new-customer-onboarding"]},
+    {"name": "short tenure, very pricey", "customer": {"tenure_months": 10, "monthly_charges": 110.0, "total_charges": 1100.0, "support_tickets": 1, "contract_type": "month-to-month"}, "expected": ["price-sensitivity", "new-customer-onboarding"]},
+    {"name": "settled one-year, quiet", "customer": {"tenure_months": 40, "monthly_charges": 50.0, "total_charges": 2000.0, "support_tickets": 0, "contract_type": "one-year"}, "expected": ["low-risk-customers"]},
+    {"name": "month-to-month, some tickets", "customer": {"tenure_months": 8, "monthly_charges": 80.0, "total_charges": 640.0, "support_tickets": 2, "contract_type": "month-to-month"}, "expected": ["contract-upgrade", "new-customer-onboarding"]},
+    {"name": "high value with tickets and price", "customer": {"tenure_months": 60, "monthly_charges": 100.0, "total_charges": 6000.0, "support_tickets": 3, "contract_type": "month-to-month"}, "expected": ["support-escalation", "high-value-customers", "price-sensitivity"]}
+  ]
+}

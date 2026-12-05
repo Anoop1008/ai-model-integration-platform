@@ -186,6 +186,17 @@
   .footer { font-size: 12px; color: var(--muted); }
   .chart-scroll { overflow-x: auto; }
   .chart-scroll svg { min-width: 600px; } /* below this the chart text gets too small to read; scroll instead */
+  .advice { display: flex; flex-direction: column; gap: 12px; }
+  .advice h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .advice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  @media (max-width: 700px) { .advice-grid { grid-template-columns: 1fr; } }
+  .driver-list, .action-list, .source-list { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+  .driver-list .up { color: var(--bad); font-weight: 700; }
+  .driver-list .down { color: var(--ok); font-weight: 700; }
+  .cite { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; }
+  .advice details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent); }
+  .source-list { margin-top: 8px; }
+  .source-list li { color: var(--ink2); }
   .keyrow { display: flex; gap: 8px; }
   .keyrow input { flex: 1; min-width: 0; }
   [hidden] { display: none !important; }
@@ -395,6 +406,37 @@
           </div>
         </div>
       </div>
+
+      <!-- Retention advisor: what-if drivers + RAG over the retention playbook + LLM (Gemini). -->
+      <div class="card" aria-live="polite">
+        <div class="head">
+          <div>
+            <h2>Retention advisor</h2>
+            <p class="hint">Explains the prediction and suggests actions from the retention playbook (RAG + LLM)</p>
+          </div>
+          <button class="btn solid" type="button" id="advise-btn" disabled>Explain &amp; recommend</button>
+        </div>
+        <p class="fine" id="advice-empty">Make a prediction first, then ask the advisor about that customer.</p>
+        <div id="advice" class="advice" hidden>
+          <p id="advice-summary"></p>
+          <div class="advice-grid">
+            <div>
+              <h3>Why: what moves the score</h3>
+              <ul id="advice-drivers" class="driver-list"></ul>
+            </div>
+            <div>
+              <h3>Recommended actions</h3>
+              <ol id="advice-actions" class="action-list"></ol>
+            </div>
+          </div>
+          <p class="fine" id="advice-caveat"></p>
+          <details>
+            <summary>Sources retrieved from the playbook</summary>
+            <ul id="advice-sources" class="source-list"></ul>
+          </details>
+          <p class="fine" id="advice-meta"></p>
+        </div>
+      </div>
     </section>
 
     <!-- ============ RECENT ============ -->
@@ -509,6 +551,13 @@
         </div>
         <p class="fine">Above about 25 concurrent requests throughput stays flat: the free plan's CPU is the limit, so extra requests wait longer instead of failing.</p>
       </div>
+      <div class="card">
+        <div>
+          <h2>Retention advisor: LLM monitoring (live)</h2>
+          <p class="hint" id="llm-sub">From /metrics/llm · since the server started</p>
+        </div>
+        <dl class="plain" id="llm-list"></dl>
+      </div>
     </section>
 
     <!-- ============ MODEL QUALITY ============ -->
@@ -543,6 +592,22 @@
           </table>
         </div>
         <p class="fine">IBM's data has no support-ticket column, so the deployed model is scored with tickets filled as 0, 1 and 2. These rows use a 0.5 cut-off; the cut-off card above shows the tuned one.</p>
+      </div>
+      <div class="card">
+        <div>
+          <h2>Retention advisor: RAG evaluation</h2>
+          <p class="hint" id="rag-sub"></p>
+        </div>
+        <div class="row">
+          <div class="table-wrap" style="flex: 1 1 300px">
+            <table class="compact" style="min-width: 300px">
+              <thead><tr><th>Retrieval (top 3)</th><th>Hybrid</th><th>Keyword only</th></tr></thead>
+              <tbody id="rag-retrieval"></tbody>
+            </table>
+          </div>
+          <dl class="plain" id="rag-answers" style="flex: 1 1 260px"></dl>
+        </div>
+        <p class="fine">Hit@3: at least one relevant policy served. Recall@3: share of relevant policies served. Precision@3: share of served policies that are relevant. MRR: 1 / rank of the first relevant one. Citation validity: actions citing a served policy. Grounded: answers whose every number appears in the facts or sources. Labels were set before the first run; the query fix it led to was measured on the same 12 cases.</p>
       </div>
     </section>
 

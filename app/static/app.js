@@ -252,17 +252,78 @@ function showResult(r) {
   showState("result");
 }
 
+/* ---------- retention advisor (RAG + LLM) ---------- */
+let lastInput = null; // inputs of the last successful prediction
+
+async function advise() {
+  if (!lastInput) return;
+  const button = $("advise-btn");
+  button.disabled = true;
+  button.textContent = "Asking the advisor…";
+  $("advice-empty").hidden = false;
+  $("advice-empty").textContent = "Retrieving playbook guidance and asking the LLM…";
+  try {
+    const { ok, status, body, headers } = await api("/advisor", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(lastInput),
+    });
+    if (!ok) {
+      $("advice-empty").textContent = status === 429
+        ? `Too many advisor requests from this address. Try again in ${headers.get("Retry-After") || "a few"} seconds.`
+        : `The advisor could not answer (HTTP ${status}).`;
+      return;
+    }
+    showAdvice(body);
+  } catch {
+    $("advice-empty").textContent = "Could not reach the API. Try again in a moment.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Explain & recommend";
+  }
+}
+
+function showAdvice(r) {
+  const a = r.advice, m = r.meta;
+  $("advice-summary").textContent = a.summary;
+  // Driver numbers come from the model itself (what-if analysis), not from the LLM.
+  $("advice-drivers").replaceChildren(...(r.drivers.length ? r.drivers.slice(0, 4).map((d) => {
+    const li = el("li");
+    li.append(`${d.label}: ${d.value} (typical ${d.typical}) `, el("span", `${d.impact_points > 0 ? "+" : ""}${d.impact_points} pts`, d.impact_points > 0 ? "up" : "down"));
+    return li;
+  }) : [el("li", "Close to a typical customer on every feature.")]));
+  $("advice-actions").replaceChildren(...(a.actions.length ? a.actions.map((x) => {
+    const li = el("li"); li.append(x.action, el("span", x.source_title, "cite")); return li;
+  }) : [el("li", "No playbook guidance matched this customer; escalate to a retention specialist.")]));
+  $("advice-caveat").textContent = a.caveat;
+  $("advice-sources").replaceChildren(...(r.sources.length ? r.sources.map((s) => {
+    const li = el("li"); li.append(el("strong", `${s.title} `), el("span", `(relevance ${s.score.toFixed(2)}) `, "fine"), s.text); return li;
+  }) : [el("li", "No source passed the relevance threshold.")]));
+  const how = m.mode === "llm"
+    ? `Written by ${m.model}${m.cached ? " · served from cache" : ""}`
+    : `Template answer: LLM ${m.reason === "not_configured" ? "not configured" : m.reason === "invalid_output" ? "answer failed the checks" : "unavailable"}`;
+  const tokens = m.tokens ? ` · ${m.tokens.input} in / ${m.tokens.output} out tokens` : "";
+  $("advice-meta").textContent = `${how} · ${m.retrieval} retrieval · ${m.latency_ms} ms${tokens}`;
+  $("advice-empty").hidden = true;
+  $("advice").hidden = false;
+}
+
 async function predict(event) {
   event.preventDefault();
   const button = $("submit");
   button.disabled = true;
   button.lastElementChild.textContent = "Predicting…";
   try {
+    const input = readForm();
     const { ok, status, body, headers } = await api("/predict/churn", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(readForm()),
+      body: JSON.stringify(input),
     });
+    // The advisor explains the prediction on screen, so it reuses exactly these inputs.
+    lastInput = ok ? input : null;
+    $("advise-btn").disabled = !ok;
+    $("advice").hidden = true;
+    $("advice-empty").hidden = false;
+    $("advice-empty").textContent = ok ? "Press “Explain & recommend” to ask the advisor about this customer." : "Make a prediction first, then ask the advisor about that customer.";
     if (ok) showResult(body);
     else if (status === 422) showError("The API rejected the input (HTTP 422)", body && body.details);
     else if (status === 401) showError("This server requires an API key. Enter it in the box above.");
@@ -455,6 +516,24 @@ async function loadPerformance() {
   $("render-body").replaceChildren(...(runs.length
     ? runs.flatMap((f) => f.results).map((r) => row([r.concurrency, r.requests, `${r.throughput_rps} req/s`, ms(r.predict.p50_ms), ms(r.predict.p95_ms), r.predict.errors]))
     : [emptyRow("No Render results recorded.", 6)]));
+
+  // Live LLM monitoring for the retention advisor.
+  const list = $("llm-list");
+  try {
+    const { ok, body: m } = await api("/metrics/llm");
+    if (!ok) throw new Error();
+    $("llm-sub").textContent = m.configured
+      ? `From /metrics/llm · model ${m.model}, embeddings ${m.embedding_model}, ${m.chunks} playbook documents · since the server started`
+      : "From /metrics/llm · LLM not configured on this server: the advisor answers from its template";
+    list.replaceChildren();
+    for (const [k, v] of [["Advisor requests", m.requests], ["Served from cache", `${m.cache_hits}${m.cache_hit_rate != null ? ` (${pct1(m.cache_hit_rate)})` : ""}`],
+      ["LLM calls", m.llm_calls], ["LLM latency p50 / p95", m.llm_latency_ms_p50 != null ? `${ms(m.llm_latency_ms_p50)} / ${ms(m.llm_latency_ms_p95)}` : "no calls yet"],
+      ["Tokens in / out", `${m.tokens_in.toLocaleString("en-US")} / ${m.tokens_out.toLocaleString("en-US")}`],
+      ["Fallback answers", m.fallbacks], ["Retries (429 / 5xx / timeouts)", m.retries], ["Actions dropped by guardrails", m.guardrail_drops],
+      ["Errors", m.llm_errors ? `${m.llm_errors} (last: ${m.last_error})` : 0]]) list.append(el("dt", k), el("dd", v));
+  } catch {
+    list.replaceChildren(el("dt", "Could not load LLM metrics."));
+  }
 }
 
 /* ---------- model quality ---------- */
@@ -496,6 +575,21 @@ async function loadQuality() {
       line("Logistic regression trained on IBM data (5-fold CV)", real.baseline_trained_on_real_cv5));
   } else {
     $("real-body").replaceChildren(emptyRow("Real-world results not available.", 6));
+  }
+
+  const rag = ev && ev.rag_eval;
+  if (rag) {
+    const h = rag.retrieval.hybrid, k = rag.retrieval.keyword_only, a = rag.answers;
+    $("rag-sub").textContent = `${rag.cases} labelled customers (evaluation/rag_cases.json) · ${rag.model} + ${rag.embedding_model} · ${day(rag.timestamp_utc)}`;
+    $("rag-retrieval").replaceChildren(...[["Hit@3", "hit_at_3"], ["Recall@3", "recall_at_3"], ["Precision@3", "precision_at_3"], ["MRR", "mrr"]]
+      .map(([label, f]) => row([label, h[f].toFixed(3), k[f].toFixed(3)])));
+    const list = $("rag-answers");
+    list.replaceChildren();
+    for (const [key, v] of [["LLM answers", `${a.llm_answers} of ${a.cases} (${a.fallbacks} fallbacks)`], ["Citation validity", pct1(a.citation_validity)],
+      ["Answers fully grounded", pct1(a.answers_fully_grounded)], ["Actions from relevant policies", pct1(a.action_relevance)],
+      ["Average latency", ms(a.avg_latency_ms)], ["Average tokens in / out", `${a.avg_tokens_in} / ${a.avg_tokens_out}`]]) list.append(el("dt", key), el("dd", v));
+  } else {
+    $("rag-sub").textContent = "RAG evaluation results not available.";
   }
 }
 
@@ -545,4 +639,5 @@ presetButtons.forEach((b) => b.addEventListener("click", () => {
 // Editing a field means the form no longer matches an example.
 $("form").addEventListener("input", () => presetButtons.forEach((o) => o.setAttribute("aria-pressed", "false")));
 $("form").addEventListener("submit", predict);
+$("advise-btn").addEventListener("click", advise);
 route(false);

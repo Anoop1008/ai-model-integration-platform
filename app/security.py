@@ -70,7 +70,15 @@ def client_ip(request: Request) -> str:
 
 
 def rate_limit(request: Request, response: Response) -> None:
-    limiter = request.app.state.limiter
+    _enforce(request, response, request.app.state.limiter)
+
+
+def advisor_rate_limit(request: Request, response: Response) -> None:
+    # Separate, stricter budget: every advisor call spends the LLM provider's (free) quota.
+    _enforce(request, response, request.app.state.advisor_limiter)
+
+
+def _enforce(request: Request, response: Response, limiter: RateLimiter) -> None:
     retry_after, remaining = limiter.check(client_ip(request))
     if retry_after:
         raise HTTPException(status_code=429, detail=f"Rate limit exceeded; retry in {retry_after} s",
