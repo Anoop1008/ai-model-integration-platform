@@ -78,6 +78,10 @@ def advisor_rate_limit(request: Request, response: Response) -> None:
     _enforce(request, response, request.app.state.advisor_limiter)
 
 
+def analyst_rate_limit(request: Request, response: Response) -> None:
+    _enforce(request, response, request.app.state.analyst_limiter)
+
+
 def _enforce(request: Request, response: Response, limiter: RateLimiter) -> None:
     retry_after, remaining = limiter.check(client_ip(request))
     if retry_after:

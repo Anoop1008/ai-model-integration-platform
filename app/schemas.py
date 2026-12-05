@@ -95,3 +95,33 @@ class AdvisorResponse(BaseModel):
     sources: list[Source]
     advice: Advice
     meta: AdvisorMeta
+
+
+# ---- Analyst agent (/analyst/ask) ----------------------------------------------------------------
+
+
+class AnalystRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True,
+                              json_schema_extra={"examples": [{"question": "Is there input drift right now?"}]})
+
+    # Input guardrail: one short question. Long inputs are where injected instructions hide.
+    question: str = Field(min_length=1, max_length=300)
+
+
+class AnalystStep(BaseModel):
+    step: int
+    tool: str
+    args: dict
+    ok: bool
+    result: dict
+
+
+class AnalystResponse(BaseModel):
+    answer: str
+    mode: Literal["agent", "fallback"]
+    reason: str | None = Field(description="Why the fallback was used: not_configured, llm_error or limit_reached")
+    model: str | None
+    steps: list[AnalystStep]
+    tool_calls: int
+    tokens: dict
+    latency_ms: float

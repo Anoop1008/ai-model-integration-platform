@@ -107,6 +107,17 @@ After a prediction, **Explain & recommend** calls `POST /advisor`:
 
 **Two things found by measuring**: per-section chunks split "who qualifies" from "the actions", so retrieval returned eligibility text without the action; one chunk per (short) policy fixed it. And a query listing every field matched a 0-ticket customer to the support-escalation policy; building the query only from features that differ from typical fixed that.
 
+### 8. The Analyst: a tool-calling agent
+
+You ask one question in plain English; the agent answers by calling tools. **Agent = model + harness**: Gemini decides which tool to call; `app/agent.py` (the harness) runs it and keeps it safe.
+
+1. **Tools** (all read-only): `get_prediction_summary` (SQL totals), `get_input_drift` (PSI), `predict_customer` (the model; arguments checked by the same Pydantic schema as the API).
+2. **The loop**: question to Gemini, which answers or asks for tools; the harness runs them and sends the results back; repeat. **Stop rules**: at most 4 model calls, 3 tool calls per step, 8,000 tokens; otherwise "could not finish" plus the partial trace.
+3. **Safety**: tools can't write, delete or reach the internet, so a prompt injection ("ignore your rules...") can at worst produce a wrong answer. Unknown tools are refused, bad arguments go back to the model as an error, input is 1 to 300 characters, and the system prompt limits the topic.
+4. **Context engineering**: tool results are trimmed to the needed fields; no chat history.
+5. **Transparency**: every answer shows each tool call, its arguments and its result.
+6. **Measured**: 11 fixed questions: right tools 11/11, numbers grounded 100%, injection and off-topic refused 3/3, no prompt leaks, ~1.2 s and ~1.7 steps per question. One run hit the free tier's per-minute limit (HTTP 429): the client retried, then the agent fell back as designed.
+
 ## Other decisions you may be asked about
 
 - **Why fit the preprocessor on the train split only?** Fitting on all data leaks test-set information (its mean/std) into training, making test scores look better than reality.
@@ -126,8 +137,10 @@ After a prediction, **Explain & recommend** calls `POST /advisor`:
 | What's ROC-AUC? | Chance the model ranks a random churner above a random non-churner. 0.5 = guessing, 1.0 = perfect. |
 | What happens with bad input? | 422 with a consistent JSON body listing each problem; the model is never called. |
 | What if the model crashes mid-request? | 500 with a generic JSON message; details go to server logs, not the client. |
+| What is your agent and how is it kept safe? | A Gemini tool-calling loop with 3 read-only tools (SQL summary, drift, model), at most 4 steps and 8,000 tokens. Safety is mostly by design: tools can't change anything, so injection can only cause a wrong answer; plus an allow-list, Pydantic-validated arguments, input limits, a scoped system prompt and a visible trace. Measured: right tools 11/11, injection refused 3/3, 0 leaks. |
+| Loop vs graph? MCP? | A free loop suits open questions; a graph (LangGraph) suits fixed steps you must verify. My tools could be exposed through an MCP server so other AI apps can use them; I didn't need that for one app. |
 | How do you measure RAG quality? | A fixed set of 12 labelled customers: retrieval Hit@3, Recall@3, Precision@3 and MRR; answers checked for citation validity, grounding (every number must appear in facts or sources) and action relevance. Hybrid: Hit@3 1.0, Recall@3 0.86; answers 100% cited and grounded. Limits: 12 cases, labels by one person, after-fix numbers measured on the same cases. |
-| How do you know it works? | 45 pytest tests (15 for the advisor, with a fake LLM so no network is needed), including 20 concurrent requests, drift going from `insufficient_data` to `significant`, SQL aggregates, 401 without the key, and 429 after the limit. |
+| How do you know it works? | 54 pytest tests (9 for the agent with a scripted fake LLM) (15 for the advisor, with a fake LLM so no network is needed), including 20 concurrent requests, drift going from `insufficient_data` to `significant`, SQL aggregates, 401 without the key, and 429 after the limit. |
 | How does the LLM part work? | RAG: retrieve the relevant policies with hybrid search (embeddings + keywords), then the LLM writes the explanation and actions in a fixed JSON schema, citing only retrieved sources. Guardrails drop uncited actions; timeout, retry with backoff and a template fallback keep it reliable; an LRU+TTL cache makes repeats free. |
 | Why RAG instead of fine-tuning? | The knowledge is policy that changes; editing a document and re-running `build_knowledge.py` updates answers, and every action cites its source. Fine-tuning would freeze today's policy into the model and could not cite it. |
 | What would you add for real production? | PostgreSQL instead of SQLite (durable, several instances), per-user auth (OAuth/JWT) instead of one shared key, rate-limit counts in Redis, monitoring with alerts, real data, model versioning/rollback, CI. |

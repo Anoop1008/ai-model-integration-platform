@@ -21,9 +21,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.drift import compute_drift
 from app.pipeline import InferencePipeline
 from app.advisor import Advisor, KnowledgeIndex
+from app.agent import Analyst
 from app.llm import GeminiClient
-from app.schemas import AdvisorResponse, ChurnRequest, ChurnResponse
-from app.security import RateLimiter, advisor_rate_limit, page_csp, rate_limit, require_api_key
+from app.schemas import AdvisorResponse, AnalystRequest, AnalystResponse, ChurnRequest, ChurnResponse
+from app.security import RateLimiter, advisor_rate_limit, analyst_rate_limit, page_csp, rate_limit, require_api_key
 from app.store import PredictionStore
 
 logger = logging.getLogger("churn-api")
@@ -33,7 +34,7 @@ DRIFT_WINDOW = 1000
 STATIC_DIR = Path(__file__).parent / "static"
 ROOT = Path(__file__).resolve().parent.parent
 HTTP_ERRORS = {401: "unauthorized", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 429: "rate_limited"}
-PAGES = ("/", "/predict", "/recent", "/drift", "/performance", "/quality")
+PAGES = ("/", "/predict", "/recent", "/drift", "/performance", "/quality", "/analyst")
 RESULT_FILES = {
     "benchmark_baseline": "benchmarks/results/baseline-naive.json",
     "benchmark_optimized": "benchmarks/results/optimized.json",
@@ -42,6 +43,7 @@ RESULT_FILES = {
     "threshold_calibration": "evaluation/results/threshold_calibration.json",
     "real_world": "evaluation/results/real_world.json",
     "rag_eval": "evaluation/results/rag_eval.json",
+    "agent_eval": "evaluation/results/agent_eval.json",
 }
 
 
@@ -66,6 +68,10 @@ async def lifespan(app: FastAPI):
     client = GeminiClient(key, model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")) if key else None
     app.state.advisor = Advisor(pipeline, KnowledgeIndex.load(ROOT / "artifacts" / "knowledge_index.json"), client)
     app.state.advisor_limiter = RateLimiter(int(os.environ.get("ADVISOR_RATE_LIMIT_PER_MINUTE", "10")))
+    # Analyst agent: same LLM client, read-only tools over the pipeline and the prediction log.
+    app.state.analyst = Analyst(pipeline, app.state.store, client)
+    # Stricter than the advisor: one question can cost up to 4 LLM calls.
+    app.state.analyst_limiter = RateLimiter(int(os.environ.get("ANALYST_RATE_LIMIT_PER_MINUTE", "5")))
     yield
     app.state.store.close()
     if client:
@@ -284,4 +290,11 @@ async def advisor(req: ChurnRequest, request: Request):
 @app.get("/metrics/llm")
 async def metrics_llm(request: Request):
     """Advisor monitoring: LLM calls, latency, tokens, cache hits, fallbacks, retries."""
-    return request.app.state.advisor.metrics()
+    return {**request.app.state.advisor.metrics(), "analyst": request.app.state.analyst.metrics()}
+
+
+@app.post("/analyst/ask", response_model=AnalystResponse, dependencies=[Depends(analyst_rate_limit), Depends(require_api_key)])
+async def analyst_ask(body: AnalystRequest, request: Request):
+    """Answer one question about this service with a tool-calling agent (read-only tools, at most 4 steps).
+    The response includes every tool call and its result, so the answer can be checked."""
+    return await run_in_threadpool(request.app.state.analyst.ask, body.question)

@@ -74,6 +74,31 @@ class GeminiClient:
         usage = data.get("usageMetadata", {})
         return parsed, {"input": usage.get("promptTokenCount", 0), "output": usage.get("candidatesTokenCount", 0)}
 
+    def generate_with_tools(self, system: str, contents: list[dict], tools: list[dict], max_tokens: int = 600) -> tuple[dict, dict]:
+        """One step of an agent loop. Returns (the model's message, token usage).
+        The message goes back into `contents` UNCHANGED: Gemini 3 attaches a thoughtSignature to each
+        part that must be returned with the history, or the next call is rejected."""
+        config = {"temperature": 0, "maxOutputTokens": max_tokens}
+        if self.thinking_level:
+            config["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
+        data = self._post(f"{self.model}:generateContent", {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": tools}],
+            "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},  # the model decides: call a tool or answer
+            "generationConfig": config,
+        })
+        try:
+            candidate = data["candidates"][0]
+            if candidate.get("finishReason") != "STOP":
+                raise LLMError(f"finish reason {candidate.get('finishReason')}")
+            message = candidate["content"]
+            message["parts"]  # noqa: B018 (must exist)
+        except (KeyError, IndexError, TypeError) as e:
+            raise LLMError(f"unreadable response ({type(e).__name__})") from e
+        usage = data.get("usageMetadata", {})
+        return message, {"input": usage.get("promptTokenCount", 0), "output": usage.get("candidatesTokenCount", 0)}
+
     def embed(self, texts: list[str], model: str, task: str, dims: int) -> list[list[float]]:
         """Embeds a batch of texts in one call. task: RETRIEVAL_DOCUMENT for the playbook, RETRIEVAL_QUERY for questions."""
         data = self._post(f"{model}:batchEmbedContents", {"requests": [

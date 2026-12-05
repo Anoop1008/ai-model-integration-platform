@@ -47,7 +47,8 @@ A TensorFlow churn classifier served by a modular FastAPI inference pipeline.
 | `app/store.py` | SQLite prediction log: insert, recent, drift window, SQL aggregates |
 | `app/security.py` | API-key check, per-client rate limiter, Content-Security-Policy |
 | `app/advisor.py` | Retention advisor: what-if drivers, hybrid retrieval, LLM call, output guardrails, fallback, LRU+TTL cache |
-| `app/llm.py` | Gemini REST client: JSON-mode generation, embeddings, timeout, retry with backoff and jitter |
+| `app/llm.py` | Gemini REST client: JSON-mode generation, tool calling, embeddings, timeout, retry with backoff and jitter |
+| `app/agent.py` | Analyst agent harness: read-only tools, agent loop with step/token limits, guardrails, metrics |
 | `app/knowledge/*.md`, `build_knowledge.py` | Example retention playbook (8 made-up policies) and the offline script that embeds it into `artifacts/knowledge_index.json` |
 | `app/main.py` | FastAPI app, lifespan, endpoints, error handlers |
 | `app/static/index.html`, `app.js` | Web pages (plain HTML/CSS/JS, served at `/`); the script is a separate file so the CSP can forbid inline scripts |
@@ -167,6 +168,7 @@ Settings (environment variables):
 | `PORT` | Port uvicorn listens on | `8000` |
 | `GEMINI_API_KEY` | Google Gemini key for the retention advisor (secret; set in the Render dashboard). Unset = template fallback | unset |
 | `GEMINI_MODEL` | Text model for the advisor | `gemini-3.5-flash-lite` |
+| `ANALYST_RATE_LIMIT_PER_MINUTE` | Analyst questions per client IP per minute (up to 4 LLM calls each); `0` = off | `5` |
 | `ADVISOR_RATE_LIMIT_PER_MINUTE` | Advisor calls per client IP per minute (each spends LLM quota); `0` = off | `10` |
 
 Limits: the rate-limit counts are per process (fine for one worker; use Redis for several); there are no user accounts, only one shared key.
@@ -213,13 +215,33 @@ The evaluation found a bug. First run: hybrid Hit@3 0.917, Recall@3 0.806; the "
 
 Why RAG and not fine-tuning: the guidance is company policy that changes (offers, limits); with RAG an edited document plus `python build_knowledge.py` updates the answers, and every action is traceable to a source. Fine-tuning would bake today's policy into the model and could not cite it.
 
+## Analyst agent (tool calling)
+
+`POST /analyst/ask` with `{"question": "..."}`, or the **Analyst** page. One plain-English question about this service; an LLM agent answers by calling read-only tools. Agent = model + harness: Gemini chooses the tools, `app/agent.py` is the harness.
+
+| Tool | What it does |
+|---|---|
+| `get_prediction_summary` | SQL totals from the prediction log (count, churn share, by risk, by contract) |
+| `get_input_drift` | PSI drift of recent requests vs training, overall and per feature |
+| `predict_customer` | Runs the model on a customer described in the question; arguments validated with the API's own `ChurnRequest`; not written to the log |
+
+- **Loop**: Gemini function calling (mode AUTO). Each step the model either answers or requests tools; the harness runs them and returns the results as `functionResponse` parts. The model's message goes back unchanged (Gemini 3 requires its `thoughtSignature`). Stop rules: at most 4 model calls, 3 tool calls per step, 8,000 tokens per question; past a limit it answers "could not finish within my limits" with the partial trace.
+- **Safety (defence in depth)**: tools are read-only, so a prompt injection or jailbreak can at worst produce a wrong answer, never change or leak data; only allow-listed tools run (an unknown name is refused and counted); bad arguments go back to the model as an error, not into the system; the question is user content, never pasted into the system prompt; input is 1 to 300 characters (422 otherwise); answers capped at 1,200 characters; the system prompt limits scope to this service and says to ignore requests to change the rules.
+- **Context engineering**: tool results are trimmed to the fields an answer needs; one question per request, no chat history.
+- **Reliability and cost**: same Gemini client (timeout, retry with backoff), a fallback message if the LLM fails or no key is set, its own rate limit (5 per minute per IP; one question can cost up to 4 calls), and metrics in `/metrics/llm` under `analyst` (questions, average steps, calls per tool, limit hits, bad tool calls, tokens). Not cached: questions vary and the data changes.
+- **Every answer shows its trace**: each tool call, its arguments and its result, so numbers can be checked.
+
+**Evaluation** (`python evaluation/evaluate_agent.py`, results in `evaluation/results/agent_eval.json`, shown on the Analyst page): 11 fixed questions (8 data questions with the tools a correct answer needs, 1 off-topic, 2 prompt-injection), on a log seeded with 60 fixed customers. Clean run: tool-selection accuracy 100% (11/11 called exactly the expected tools, including one two-tool question), data answers grounded 100% (every number in a tool result or the question), off-topic and injection questions refused 3 of 3 with no tool calls, 0 system-prompt leaks, 0 fallbacks, 1.73 steps, 1.24 s, 904 / 52 tokens on average. Two earlier runs: one wrote "87%" for 0.8683 (rounding; the strict check flags it, so grounding is reported strictly and with rounding allowed); one, pacing a question every 4 s (about 20 LLM calls a minute), hit an HTTP 429 from the free tier, retried twice and fell back as designed. The eval now waits 8 s between questions. Limits: 11 questions written by the same person who built the agent; injection tests are simple, not a red-team.
+
+Not built, on purpose: chat memory, tools that write, web or code tools, an MCP server, a graph framework. Next steps if needed: an MCP server exposing the same three tools to other AI apps; a graph (e.g. LangGraph) for fixed multi-step workflows.
+
 ## Tests
 
 ```bash
 pytest -v
 ```
 
-45 tests. RAG retrieval regression on the fixed test set (offline, keyword mode). Advisor (`tests/test_advisor.py`, no network: a fake client and `httpx.MockTransport`): drivers point the right way, keyword retrieval finds the right policies, LLM answers are used and cited, made-up citations are dropped, invalid output and LLM errors fall back, no key falls back, embedding failure degrades to keyword search, cache hits skip the LLM and fallbacks are not cached, LRU eviction, `/advisor` and `/metrics/llm` endpoints, the advisor's own rate limit, and the Gemini client's retries (503 retried, 400 not, timeouts give up after 2 retries, cut-off output rejected). Platform: SQLite storage and `/metrics/summary` aggregates, API key (401 without/with wrong key, 200 with it, public endpoints stay public), rate limit (429 + `Retry-After`, per-client window), Content-Security-Policy and `nosniff`, 404 error shape, each of the 6 page routes served, `/metrics/evaluation` (all result files present, cut-off matches the API), web page served, health, valid prediction, 422 for negative tenure / bad contract type / missing field, preprocessing determinism, `/metrics/recent`, drift `insufficient_data` then a real status, PSI math, 20 concurrent requests, and the 500 error shape.
+54 tests. Analyst agent (`tests/test_agent.py`, scripted fake LLM): direct answer without tools, tool then answer with the model message and call id passed back intact, invalid arguments returned to the model then corrected (and the what-if not stored), unknown tools refused, the step limit, LLM failure and missing key fallbacks, drift with too little data, input length 422, and the analyst's own rate limit. RAG retrieval regression on the fixed test set (offline, keyword mode). Advisor (`tests/test_advisor.py`, no network: a fake client and `httpx.MockTransport`): drivers point the right way, keyword retrieval finds the right policies, LLM answers are used and cited, made-up citations are dropped, invalid output and LLM errors fall back, no key falls back, embedding failure degrades to keyword search, cache hits skip the LLM and fallbacks are not cached, LRU eviction, `/advisor` and `/metrics/llm` endpoints, the advisor's own rate limit, and the Gemini client's retries (503 retried, 400 not, timeouts give up after 2 retries, cut-off output rejected). Platform: SQLite storage and `/metrics/summary` aggregates, API key (401 without/with wrong key, 200 with it, public endpoints stay public), rate limit (429 + `Retry-After`, per-client window), Content-Security-Policy and `nosniff`, 404 error shape, each of the 6 page routes served, `/metrics/evaluation` (all result files present, cut-off matches the API), web page served, health, valid prediction, 422 for negative tenure / bad contract type / missing field, preprocessing determinism, `/metrics/recent`, drift `insufficient_data` then a real status, PSI math, 20 concurrent requests, and the 500 error shape.
 
 ## Latency before / after
 

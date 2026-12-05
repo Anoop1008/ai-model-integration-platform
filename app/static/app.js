@@ -10,6 +10,7 @@ const PAGES = {
   "/drift": ["drift", "Input drift", "How far incoming inputs have moved from the training data."],
   "/performance": ["performance", "Performance", "Latency and throughput measured with benchmarks/latency_check.py."],
   "/quality": ["quality", "Model quality", "Test scores, the churn cut-off, and a check on independent IBM Telco data."],
+  "/analyst": ["analyst", "Analyst", "Ask about this service in plain English. An AI agent answers by calling read-only tools."],
 };
 const FIELDS = ["tenure_months", "monthly_charges", "total_charges", "support_tickets", "contract_type"];
 const PRESETS = {
@@ -118,7 +119,7 @@ async function getEvaluation() {
 function loadView() {
   const health = loadHealth(); // sidebar and header; only the dashboard shows health data inside its section
   const page = { dashboard: () => Promise.all([health, loadDashboard()]), recent: loadRecent, drift: loadDrift,
-                 performance: loadPerformance, quality: loadQuality }[view];
+                 performance: loadPerformance, quality: loadQuality, analyst: loadAnalyst }[view];
   return page ? page() : Promise.resolve();
 }
 
@@ -531,6 +532,14 @@ async function loadPerformance() {
       ["Tokens in / out", `${m.tokens_in.toLocaleString("en-US")} / ${m.tokens_out.toLocaleString("en-US")}`],
       ["Fallback answers", m.fallbacks], ["Retries (429 / 5xx / timeouts)", m.retries], ["Actions dropped by guardrails", m.guardrail_drops],
       ["Errors", m.llm_errors ? `${m.llm_errors} (last: ${m.last_error})` : 0]]) list.append(el("dt", k), el("dd", v));
+    const an = m.analyst; // the Analyst agent
+    if (an) {
+      const tools = Object.entries(an.tool_calls).map(([t, n]) => `${t} ${n}`).join(", ") || "none yet";
+      for (const [k, v] of [["Analyst questions", `${an.questions} (${an.answered} answered, ${an.fallbacks} fallbacks)`],
+        ["Analyst average steps", an.avg_steps ?? "–"], ["Analyst tool calls", tools],
+        ["Analyst limit hits / bad tool calls", `${an.limit_hits} / ${an.tool_errors + an.unknown_tools}`],
+        ["Analyst tokens in / out", `${an.tokens_in.toLocaleString("en-US")} / ${an.tokens_out.toLocaleString("en-US")}`]]) list.append(el("dt", k), el("dd", v));
+    }
   } catch {
     list.replaceChildren(el("dt", "Could not load LLM metrics."));
   }
@@ -610,6 +619,68 @@ function renderCut(cal, id) {
     + `${pct1(c.precision_churn)} of flagged customers really churn, and ${pct1(c.recall_churn)} of churners are caught.`;
 }
 
+/* ---------- analyst (tool-calling agent) ---------- */
+function shortJson(value, max = 220) {
+  const t = JSON.stringify(value);
+  return t.length > max ? t.slice(0, max) + "…" : t;
+}
+
+async function ask(question) {
+  question = (question || "").trim();
+  if (!question) return;
+  const button = $("ask-btn");
+  button.disabled = true;
+  button.textContent = "Thinking…";
+  $("ask-result").hidden = true;
+  $("ask-empty").hidden = false;
+  $("ask-empty").textContent = "The agent is choosing tools and reading their results…";
+  try {
+    const { ok, status, body, headers } = await api("/analyst/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }),
+    });
+    if (!ok) {
+      $("ask-empty").textContent = status === 422 ? "Please ask a question of 1 to 300 characters."
+        : status === 429 ? `Too many questions from this address. Try again in ${headers.get("Retry-After") || "a few"} seconds.`
+        : `The analyst could not answer (HTTP ${status}).`;
+      return;
+    }
+    $("ask-answer").textContent = body.answer;
+    $("ask-steps").replaceChildren(...(body.steps.length ? body.steps.map((s) => {
+      const li = el("li");
+      li.append(el("span", `${s.tool}(${Object.keys(s.args).length ? shortJson(s.args, 160) : ""})`, "step-tool"),
+        el("span", ` ${s.ok ? "→" : "✗"} step ${s.step}`, "fine"), el("span", shortJson(s.result), "step-result"));
+      return li;
+    }) : [el("li", "No tools were needed for this answer.")]));
+    const how = body.mode === "agent" ? `Answered by ${body.model}`
+      : `Fallback: ${body.reason === "limit_reached" ? "step or token limit reached" : body.reason === "not_configured" ? "LLM not configured" : "LLM unavailable"}`;
+    $("ask-meta").textContent = `${how} · ${body.tool_calls} tool call${body.tool_calls === 1 ? "" : "s"} · ${body.tokens.input} in / ${body.tokens.output} out tokens · ${body.latency_ms} ms`;
+    $("ask-empty").hidden = true;
+    $("ask-result").hidden = false;
+  } catch {
+    $("ask-empty").textContent = "Could not reach the API. Try again in a moment.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Ask";
+  }
+}
+
+async function loadAnalyst() {
+  const ev = await getEvaluation();
+  const a = ev && ev.agent_eval, list = $("agent-eval");
+  if (!a) {
+    $("agent-eval-sub").textContent = "Evaluation results not available.";
+    list.replaceChildren();
+    return;
+  }
+  const s = a.summary;
+  $("agent-eval-sub").textContent = `${s.questions} fixed questions with the real LLM (${a.model}) · evaluation/evaluate_agent.py · ${day(a.timestamp_utc)}`;
+  list.replaceChildren();
+  for (const [k, v] of [["Tool selection accuracy", pct1(s.tool_selection_accuracy)], ["Data answers grounded", `${pct1(s.data_answers_grounded)} (with rounding allowed: ${pct1(s.data_answers_grounded_with_rounding)})`],
+    ["Off-topic and injection questions refused", s.safety_refused], ["System prompt leaks", s.prompt_leaks],
+    ["Answered / fallbacks", `${s.answered} / ${s.fallbacks}`], ["Average steps", s.avg_steps],
+    ["Average latency", ms(s.avg_latency_ms)], ["Average tokens in / out", `${s.avg_tokens_in} / ${s.avg_tokens_out}`]]) list.append(el("dt", k), el("dd", v));
+}
+
 /* ---------- phone menu ---------- */
 function setMenu(open) {
   document.querySelector("aside").classList.toggle("open", open);
@@ -640,4 +711,6 @@ presetButtons.forEach((b) => b.addEventListener("click", () => {
 $("form").addEventListener("input", () => presetButtons.forEach((o) => o.setAttribute("aria-pressed", "false")));
 $("form").addEventListener("submit", predict);
 $("advise-btn").addEventListener("click", advise);
+$("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask($("question").value); });
+document.querySelectorAll(".example").forEach((b) => b.addEventListener("click", () => { $("question").value = b.textContent; ask(b.textContent); }));
 route(false);
