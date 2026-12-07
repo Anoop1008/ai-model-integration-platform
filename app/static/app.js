@@ -18,7 +18,6 @@ const PRESETS = {
   loyal: { tenure_months: 60, monthly_charges: 45, total_charges: 2700, support_tickets: 0, contract_type: "two-year" },
 };
 const CONTRACTS = { "month-to-month": "Month-to-month", "one-year": "One year", "two-year": "Two year" };
-const LIMIT_MB = 512; // Render free plan
 const GAUGE_LEN = 2 * Math.PI * 70;
 const STATUS_ORDER = ["stable", "moderate", "significant"];
 
@@ -83,7 +82,6 @@ async function route(focus) {
   // jump (Lighthouse CLS 0.166 on live /quality); a section that appears complete moves nothing.
   document.querySelectorAll("[data-view]").forEach((s) => (s.hidden = true));
   $("view-loading").hidden = false;
-  $("footer").hidden = true;
   document.querySelectorAll(".nav a").forEach((a) => (a.getAttribute("href") === path ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   setMenu(false); // phones: picking a page closes the menu
   $("page-title").textContent = title;
@@ -94,7 +92,6 @@ async function route(focus) {
   if (token !== routeToken) return; // the user already moved to another page
   $("view-loading").hidden = true;
   document.querySelector(`[data-view="${name}"]`).hidden = false;
-  $("footer").hidden = false;
 }
 
 // Same-origin page links switch views without a reload; new-tab clicks and /docs behave normally.
@@ -125,45 +122,15 @@ function loadView() {
 
 /* ---------- health / sidebar ---------- */
 async function loadHealth() {
-  let ok = false, body = null;
-  try { ({ ok, body } = await api("/health")); } catch { /* shown as unreachable below */ }
-  const up = ok && body && body.model_loaded;
-  $("side-status").classList.toggle("bad", !up);
-  $("pill-text").classList.toggle("bad", !up);
-  if (!body) {
-    $("side-status").textContent = $("pill-text").textContent = "API unreachable";
-    return null;
-  }
+  let body = null;
+  try { ({ body } = await api("/health")); } catch { /* server down: pages show their own errors */ }
+  if (!body) return null;
   threshold = body.decision_threshold;
-  $("side-status").textContent = up ? `API ${body.status} · model loaded` : `API ${body.status}`;
-  $("pill-text").textContent = up ? `API ${body.status} · threshold ${threshold}` : `API ${body.status}`;
   document.querySelectorAll("[data-version]").forEach((n) => (n.textContent = body.model_version || "–"));
   $("cutoff").textContent = threshold ?? "–";
   $("tile-uptime").textContent = uptime(body.uptime_seconds);
   placeCutMarker();
-  showMemory(body.memory);
   return body;
-}
-
-function showMemory(mem) {
-  // Main number: the app's own memory (anonymous RSS), which is what pushes a container toward an OOM kill.
-  // The cgroup total also counts file cache the kernel frees under pressure: a fresh Docker run sat at
-  // 510 of 512 MB with 0 OOM kills, so as the headline it would look full when it is not.
-  // Windows has no RssAnon: fall back to the process working set.
-  const used = mem ? mem.rss_anon_mb ?? mem.process_mb : null;
-  $("mem-label").textContent = mem && mem.rss_anon_mb == null ? "Process memory" : "App memory";
-  if (used == null) {
-    $("mem-text").textContent = "unavailable";
-    $("mem-note").textContent = "This platform does not report memory";
-    return;
-  }
-  const pct = Math.min(100, (used / LIMIT_MB) * 100);
-  $("mem-text").textContent = `${used} MB`; // the limit is in the note and the meter
-  $("mem-meter").firstElementChild.style.width = pct.toFixed(1) + "%";
-  $("mem-meter").setAttribute("aria-valuenow", Math.round(pct));
-  $("mem-note").textContent = mem.cgroup_mb != null
-    ? `Container total ${mem.cgroup_mb} MB incl. reclaimable file cache · limit ${LIMIT_MB} MB`
-    : `Peak ${mem.process_peak_mb} MB · local run, not in a container; Render limit ${LIMIT_MB} MB`;
 }
 
 /* ---------- dashboard ---------- */
