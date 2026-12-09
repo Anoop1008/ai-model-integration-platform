@@ -38,7 +38,7 @@ def test_health(client):
     assert 0 < mem["process_mb"] <= mem["process_peak_mb"]
 
 
-@pytest.mark.parametrize("page", ["/", "/predict", "/recent", "/drift", "/performance", "/quality", "/analyst"])
+@pytest.mark.parametrize("page", ["/", "/predict", "/recent", "/drift", "/quality", "/analyst"])
 def test_page_routes_serve_the_app(client, page):
     r = client.get(page)
     assert r.status_code == 200

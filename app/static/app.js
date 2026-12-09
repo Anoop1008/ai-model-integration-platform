@@ -8,7 +8,6 @@ const PAGES = {
   "/predict": ["predict", "Predict churn", "Score one customer with the deployed model."],
   "/recent": ["recent", "Recent predictions", "Every prediction is stored in SQLite: totals from SQL queries, then the last 10, newest first."],
   "/drift": ["drift", "Input drift", "How far incoming inputs have moved from the training data."],
-  "/performance": ["performance", "Performance", "Latency and throughput measured with benchmarks/latency_check.py."],
   "/quality": ["quality", "Model quality", "Test scores, the churn cut-off, and a check on independent IBM Telco data."],
   "/analyst": ["analyst", "Analyst", "Ask about this service in plain English. An AI agent answers by calling read-only tools."],
 };
@@ -116,7 +115,7 @@ async function getEvaluation() {
 function loadView() {
   const health = loadHealth(); // sidebar and header; only the dashboard shows health data inside its section
   const page = { dashboard: () => Promise.all([health, loadDashboard()]), recent: loadRecent, drift: loadDrift,
-                 performance: loadPerformance, quality: loadQuality, analyst: loadAnalyst }[view];
+                 quality: loadQuality, analyst: loadAnalyst }[view];
   return page ? page() : Promise.resolve();
 }
 
@@ -157,9 +156,6 @@ async function loadDashboard() {
   } else {
     $("tile-drift").textContent = "n/a"; $("tile-drift-note").textContent = "Could not load.";
   }
-  const opt = ev && ev.benchmark_optimized && ev.benchmark_optimized.results.find((r) => r.concurrency === 1);
-  $("tile-latency").textContent = opt ? ms(opt.predict.p50_ms) : "n/a";
-  $("tile-latency-note").textContent = opt ? `One request at a time, optimized build, measured locally ${day(ev.benchmark_optimized.timestamp_utc)}.` : "Benchmark results not available.";
 }
 
 /* ---------- predict ---------- */
@@ -414,101 +410,6 @@ async function loadDrift() {
     $("drift-ref-body").replaceChildren(...psiNodes(real.psi_real_vs_training));
   } else {
     $("drift-ref-body").replaceChildren(el("p", "Reference results not available.", "fine"));
-  }
-}
-
-/* ---------- performance ---------- */
-function throughputSvg(series) {
-  // series: [{ color, fill, points: [[concurrency, rps]] }]; all values are numbers from our own result files.
-  const x0 = 70, x1 = 630, yTop = 30, yBot = 190;
-  const max = Math.ceil(Math.max(...series.flatMap((s) => s.points.map((p) => p[1]))) / 50) * 50 || 50;
-  const n = series[0].points.length;
-  const x = (i) => x0 + (n === 1 ? 0 : (i * (x1 - x0)) / (n - 1));
-  const y = (v) => yBot - (v / max) * (yBot - yTop);
-  const curve = (pts) => pts.map((p, i) => (i === 0 ? `M${x(0)},${y(p[1]).toFixed(1)}`
-    : ` C${((x(i - 1) + x(i)) / 2).toFixed(1)},${y(pts[i - 1][1]).toFixed(1)} ${((x(i - 1) + x(i)) / 2).toFixed(1)},${y(p[1]).toFixed(1)} ${x(i)},${y(p[1]).toFixed(1)}`)).join("");
-  let s = `<svg viewBox="0 0 680 230" width="100%" role="img" style="display:block" aria-label="${series.map((se) => `${se.name}: ${se.points.map((p) => `${p[1]} requests per second at concurrency ${p[0]}`).join(", ")}`).join(". ")}">`;
-  s += '<defs><linearGradient id="optFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9AE3A" stop-opacity=".35"/><stop offset="1" stop-color="#D9AE3A" stop-opacity="0"/></linearGradient></defs>';
-  for (let k = 0; k <= 4; k++) {
-    const v = (max * k) / 4, yy = y(v).toFixed(1);
-    s += `<line x1="50" y1="${yy}" x2="660" y2="${yy}" stroke="#E6EDEB"/><text x="40" y="${(+yy + 4).toFixed(1)}" fill="#5A6B68" font-size="12" text-anchor="end">${v}</text>`;
-  }
-  for (const se of series) {
-    const d = curve(se.points);
-    if (se.fill) s += `<path d="${d} L${x(n - 1)},${yBot} L${x0},${yBot} Z" fill="url(#optFill)"/>`;
-    s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="3"/>`;
-    se.points.forEach((p, i) => {
-      s += `<circle cx="${x(i)}" cy="${y(p[1]).toFixed(1)}" r="5" fill="#FFFFFF" stroke="${se.color}" stroke-width="3"/>`;
-      s += `<text x="${x(i)}" y="${(y(p[1]) - 12).toFixed(1)}" text-anchor="middle" fill="${se.label}" font-size="12" font-weight="800">${p[1]}</text>`;
-    });
-  }
-  series[0].points.forEach((p, i) => (s += `<text x="${x(i)}" y="215" fill="#5A6B68" font-size="12" text-anchor="middle" font-weight="600">${p[0]} concurrent</text>`));
-  return s + "</svg>";
-}
-
-async function loadPerformance() {
-  const ev = await getEvaluation();
-  const base = ev && ev.benchmark_baseline, opt = ev && ev.benchmark_optimized;
-  if (!base || !opt) {
-    $("latency-bars").replaceChildren(el("p", "Benchmark results not available.", "fine"));
-    $("throughput").replaceChildren(el("p", "Benchmark results not available.", "fine"));
-  } else {
-    const levels = opt.results.map((r) => r.concurrency);
-    const at = (file, c) => file.results.find((r) => r.concurrency === c);
-    $("lat-sub").textContent = `Before vs after optimisation · ${opt.results[0].requests} requests per level · local machine, ${day(opt.timestamp_utc)}`;
-    const max = Math.max(...levels.flatMap((c) => [at(base, c).predict.p50_ms, at(opt, c).predict.p50_ms]));
-    const col = (v, color) => {
-      const c = el("div", undefined, "col"); const b = el("div");
-      b.style.height = Math.max(4, Math.round((v / max) * 150)) + "px"; b.style.background = color;
-      c.append(el("span", v >= 1000 ? Math.round(v).toLocaleString("en-US") : String(v)), b);
-      return c;
-    };
-    $("latency-bars").replaceChildren(...levels.map((c) => { const g = el("div"); g.append(col(at(base, c).predict.p50_ms, "#D9AE3A"), col(at(opt, c).predict.p50_ms, "#3E5754")); return g; }));
-    $("latency-bars").setAttribute("aria-label", "Median predict latency. " + levels.map((c) => `Concurrency ${c}: ${at(base, c).predict.p50_ms} ms baseline, ${at(opt, c).predict.p50_ms} ms optimized.`).join(" "));
-    $("latency-labels").replaceChildren(...levels.map((c) => el("span", `${c} concurrent`)));
-    const b10 = at(base, 10), o10 = at(opt, 10);
-    if (b10 && o10) {
-      $("lat-tip-text").textContent = `/health p95 while 10 predictions run at once: ${ms(b10.health_during_load.p95_ms)} before, ${ms(o10.health_during_load.p95_ms)} after. Inference no longer blocks the event loop.`;
-      $("lat-tip").hidden = false;
-    }
-    $("throughput").innerHTML = throughputSvg([
-      { name: "Optimized", color: "#D9AE3A", label: "#7D5600", fill: true, points: opt.results.map((r) => [r.concurrency, r.throughput_rps]) },
-      { name: "Baseline", color: "#3E5754", label: "#3E5754", points: base.results.map((r) => [r.concurrency, r.throughput_rps]) },
-    ]);
-  }
-
-  const runs = [ev && ev.benchmark_render, ev && ev.benchmark_render_high_load].filter(Boolean);
-  $("render-sub").textContent = runs.length
-    ? `Measured against ${runs[0].url} · ${[...new Set(runs.map((r) => day(r.timestamp_utc)))].join(", ")}`
-    : "Render results not available.";
-  $("render-body").replaceChildren(...(runs.length
-    ? runs.flatMap((f) => f.results).map((r) => row([r.concurrency, r.requests, `${r.throughput_rps} req/s`, ms(r.predict.p50_ms), ms(r.predict.p95_ms), r.predict.errors]))
-    : [emptyRow("No Render results recorded.", 6)]));
-
-  // Live LLM monitoring for the retention advisor.
-  const list = $("llm-list");
-  try {
-    const { ok, body: m } = await api("/metrics/llm");
-    if (!ok) throw new Error();
-    $("llm-sub").textContent = m.configured
-      ? `From /metrics/llm · model ${m.model}, embeddings ${m.embedding_model}, ${m.chunks} playbook documents · since the server started`
-      : "From /metrics/llm · LLM not configured on this server: the advisor answers from its template";
-    list.replaceChildren();
-    for (const [k, v] of [["Advisor requests", m.requests], ["Served from cache", `${m.cache_hits}${m.cache_hit_rate != null ? ` (${pct1(m.cache_hit_rate)})` : ""}`],
-      ["LLM calls", m.llm_calls], ["LLM latency p50 / p95", m.llm_latency_ms_p50 != null ? `${ms(m.llm_latency_ms_p50)} / ${ms(m.llm_latency_ms_p95)}` : "no calls yet"],
-      ["Tokens in / out", `${m.tokens_in.toLocaleString("en-US")} / ${m.tokens_out.toLocaleString("en-US")}`],
-      ["Fallback answers", m.fallbacks], ["Retries (429 / 5xx / timeouts)", m.retries], ["Actions dropped by guardrails", m.guardrail_drops],
-      ["Errors", m.llm_errors ? `${m.llm_errors} (last: ${m.last_error})` : 0]]) list.append(el("dt", k), el("dd", v));
-    const an = m.analyst; // the Analyst agent
-    if (an) {
-      const tools = Object.entries(an.tool_calls).map(([t, n]) => `${t} ${n}`).join(", ") || "none yet";
-      for (const [k, v] of [["Analyst questions", `${an.questions} (${an.answered} answered, ${an.fallbacks} fallbacks)`],
-        ["Analyst average steps", an.avg_steps ?? "–"], ["Analyst tool calls", tools],
-        ["Analyst limit hits / bad tool calls", `${an.limit_hits} / ${an.tool_errors + an.unknown_tools}`],
-        ["Analyst tokens in / out", `${an.tokens_in.toLocaleString("en-US")} / ${an.tokens_out.toLocaleString("en-US")}`]]) list.append(el("dt", k), el("dd", v));
-    }
-  } catch {
-    list.replaceChildren(el("dt", "Could not load LLM metrics."));
   }
 }
 

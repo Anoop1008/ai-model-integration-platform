@@ -34,7 +34,7 @@ DRIFT_WINDOW = 1000
 STATIC_DIR = Path(__file__).parent / "static"
 ROOT = Path(__file__).resolve().parent.parent
 HTTP_ERRORS = {401: "unauthorized", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 429: "rate_limited"}
-PAGES = ("/", "/predict", "/recent", "/drift", "/performance", "/quality", "/analyst")
+PAGES = ("/", "/predict", "/recent", "/drift", "/quality", "/analyst")
 RESULT_FILES = {
     "benchmark_baseline": "benchmarks/results/baseline-naive.json",
     "benchmark_optimized": "benchmarks/results/optimized.json",
